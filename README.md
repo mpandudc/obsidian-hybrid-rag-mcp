@@ -72,8 +72,8 @@ cd obsidian-hybrid-rag-mcp
 uv venv .venv && source .venv/bin/activate
 
 # CPU-only torch first, then the package with the model extras
-uv pip install torch --index-url https://download.pytorch.org/whl/cpu
-uv pip install -e ".[models]"
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -e ".[models]"
 ```
 
 The core install (`pip install -e .`) is enough for keyword search and the editing / lint tools; semantic and hybrid search and indexing need the `models` extra.
@@ -81,8 +81,8 @@ The core install (`pip install -e .`) is enough for keyword search and the editi
 Download the models once (the server runs with `HF_HUB_OFFLINE=1`):
 
 ```bash
-python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-m3')"
-python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder; TextCrossEncoder('jinaai/jina-reranker-v2-base-multilingual')"
+.venv/bin/python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-m3')"
+.venv/bin/python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder; TextCrossEncoder('jinaai/jina-reranker-v2-base-multilingual')"
 ```
 
 Build the index:
@@ -97,7 +97,7 @@ vault-indexer --vault-path "/path/to/vault"             # incremental
 | Variable | Default | Purpose |
 |---|---|---|
 | `OBSIDIAN_VAULT_PATH` (or `VAULT_PATH`) | `~/vaults/pandu-second-brain` | Vault root |
-| `VAULT_INDEX_DB` (or `INDEX_DB_PATH`) | `~/.hermes/vault-index.db` | SQLite index file |
+| `VAULT_INDEX_DB` (or `INDEX_DB_PATH`) | `/Users/scottliyq/OpenBot/Shared/openbot_space/data/hybrid-rag/vault-index.db` | SQLite index file for the shared OpenBot Vault |
 | `VAULT_INDEX_MODE` | `inprocess` (`command` if `VAULT_INDEXER_COMMAND` is set) | `inprocess` / `command` / `off` — how write tools re-index |
 | `VAULT_INDEXER_COMMAND` (legacy `INDEXER_RUNNER`) | — | Command for `command` mode (e.g. a memory-capped wrapper). Required in that mode; the server refuses to start without it |
 | `VAULT_MAX_FILE_BYTES` | `524288` | Notes above this size are skipped |
@@ -151,6 +151,19 @@ Skipped notes stay readable through `vault_read`; they are only left out of sear
 }
 ```
 
+### OpenBot shared startup entrypoint
+
+For the shared OpenBot Vault, use `run_vault_mcp.sh` for every server and indexer invocation. It selects the project `.venv`, sets the shared Vault and SQLite paths, enables offline model loading, and writes diagnostics to stderr so stdio MCP output remains valid.
+
+```bash
+./run_vault_mcp.sh check
+./run_vault_mcp.sh                         # stdio
+./run_vault_mcp.sh sse --host 127.0.0.1 --port 8765
+./run_vault_mcp.sh index                   # incremental index
+```
+
+`check` must pass before starting a daemon. It validates the Python environment, required packages, Vault path, and locally cached embedding/reranker models. `index` always uses the shared Vault and `VAULT_INDEX_DB` values from the same entrypoint.
+
 ### Shared SSE daemon (recommended for multi-agent setups)
 
 One daemon means one model copy for every agent profile:
@@ -163,7 +176,7 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/path/to/.venv/bin/vault-mcp --transport sse --host 127.0.0.1 --port 8765
+ExecStart=/path/to/run_vault_mcp.sh sse --host 127.0.0.1 --port 8765
 Environment=OBSIDIAN_VAULT_PATH=/path/to/vault
 # In-process re-indexing shares the daemon's model, so cap the daemon itself:
 MemoryMax=4G
@@ -182,10 +195,10 @@ hermes config set mcp_servers.vault.transport sse
 
 > **Security:** the write tools have no authentication. The server refuses to bind anything but loopback unless you pass `--allow-remote` (or `MCP_ALLOW_REMOTE=1`) — only do that behind an authenticating proxy.
 
-Cron keeps the index fresh for edits made outside the MCP (Obsidian on phone/PC):
+Cron keeps the index fresh for edits made outside the MCP (Obsidian on phone/PC). Use the same entrypoint rather than calling `vault-indexer` directly:
 
 ```cron
-*/30 * * * * systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=512M /path/to/.venv/bin/vault-indexer
+*/30 * * * * systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=512M /path/to/run_vault_mcp.sh index
 ```
 
 The CLI indexer and the daemon share `<db>.lock`, so they never index concurrently.
