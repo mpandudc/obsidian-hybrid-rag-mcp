@@ -12,6 +12,8 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 export OBSIDIAN_VAULT_PATH="${OBSIDIAN_VAULT_PATH:-/Users/scottliyq/OpenBot/Shared/openbot_space/Vault}"
 export VAULT_INDEX_DB="${VAULT_INDEX_DB:-/Users/scottliyq/OpenBot/Shared/openbot_space/data/hybrid-rag/vault-index.db}"
 export HF_HUB_OFFLINE=1
+# FASTEMBED_CACHE_PATH 与服务端 FASTEMBED_CACHE_DIR 指向同一缓存。
+export FASTEMBED_CACHE_PATH="${FASTEMBED_CACHE_PATH:-$HOME/.cache/fastembed}"
 # 模型缓存保持默认用户目录（~/.cache），避免每次重新下载
 VENV="$DIR/.venv"
 PYTHON="$VENV/bin/python"
